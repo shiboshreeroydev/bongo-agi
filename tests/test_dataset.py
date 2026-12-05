@@ -101,12 +101,36 @@ class TestBuiltDataset(unittest.TestCase):
                  (ROOT / "data" / "train.jsonl").read_text().splitlines() if l.strip()]
         val = [json.loads(l) for l in
                (ROOT / "data" / "val.jsonl").read_text().splitlines() if l.strip()]
-        self.assertEqual(len(train), 731)
-        self.assertEqual(len(val), 81)
+        # Expanded v1.0 dataset (2026-12-06): seed 184 + project-mined 728
+        # + public 18,387 = 19,299 total, 90/10 split (seed 42).
+        self.assertEqual(len(train), 17369)
+        self.assertEqual(len(val), 1930)
+        self.assertEqual(len(train) + len(val), 19299)
         # No overlap between train and val (by instruction+output hash).
         train_keys = {(r["instruction"], r["output"]) for r in train}
         val_keys = {(r["instruction"], r["output"]) for r in val}
         self.assertFalse(train_keys & val_keys)
+
+    def test_built_dataset_has_expected_sources(self):
+        # Every row carries a source tag; the three sources are all present.
+        sources = set()
+        for name in ("train.jsonl", "val.jsonl"):
+            for line in (ROOT / "data" / name).read_text().splitlines():
+                if line.strip():
+                    sources.add(json.loads(line).get("source", "").split(":")[0])
+        self.assertEqual(sources, {"seed", "project", "public"})
+
+    def test_built_dataset_has_no_secrets(self):
+        for name in ("train.jsonl", "val.jsonl"):
+            for line in (ROOT / "data" / name).read_text().splitlines():
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                self.assertFalse(
+                    build_dataset.contains_secret(row["output"])
+                    or build_dataset.contains_secret(row["input"]),
+                    f"secret pattern in {name}: {row['instruction'][:60]}",
+                )
 
 
 if __name__ == "__main__":
