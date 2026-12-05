@@ -1,0 +1,84 @@
+# Bongo-AGI v1.0 — QLoRA SFT training config
+# Base: Qwen/Qwen2.5-Coder-1.5B-Instruct (Apache 2.0, ~1.5B params)
+# Method: QLoRA supervised fine-tuning (SFT)
+# Target hardware: one free Kaggle T4 GPU (~90 min seed run) or one local GPU
+# All hyperparameters live here; train.py reads this file.
+# Run:  python train.py --config train_config.yaml
+# Tiny test run: python train.py --config train_config.yaml --max-steps 5
+
+# --- Model -----------------------------------------------------------------
+base_model: "Qwen/Qwen2.5-Coder-1.5B-Instruct"
+output_dir: "output/bongo-agi-v1.0"
+
+# --- Data ------------------------------------------------------------------
+# Default dataset files (JSONL, one example per line):
+#   {"instruction": str, "input": str, "output": str, "category": str}
+# "input" may be an empty string when the instruction is self-contained.
+train_file: "data/train.jsonl"
+val_file: "data/val.jsonl"
+# The validation split is held out BEFORE training starts (see val_file above)
+# and is never mixed into the training set. If val_file is missing or empty,
+# train.py falls back to holding out `val_split_ratio` of the training file.
+val_split_ratio: 0.05
+
+# --- LoRA ------------------------------------------------------------------
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  # All attention + MLP projections of Qwen2.5-Coder
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+  task_type: "CAUSAL_LM"
+  bias: "none"
+
+# --- Quantization (QLoRA) ---------------------------------------------------
+load_in_4bit: true
+bnb_4bit_quant_type: "nf4"          # NF4 — the standard QLoRA quant type
+# fp16 compute — REQUIRED on a Tesla T4 (compute capability 7.5), which has
+# no bf16 GEMM/autocast support: bf16 compute fails on T4. Verified on the
+# first real Kaggle run (2026-12-06, T4 x2, torch 2.11.0+cu130).
+bnb_4bit_compute_dtype: "float16"
+bnb_4bit_use_double_quant: true
+
+# --- Training ---------------------------------------------------------------
+learning_rate: 0.0002              # 2e-4
+lr_scheduler_type: "cosine"
+num_train_epochs: 2
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8     # effective batch = 1 * 8 = 8
+max_length: 2048
+# NOTE: for a GPU run with more VRAM headroom (e.g. 16 GB local GPU),
+# raise max_length to 4096. Keep 2048 on a free Kaggle T4 so the
+# 1.5B model + 4-bit weights + optimizer states fit comfortably.
+# (TRL 1.x renamed max_seq_length -> max_length; the old key is rejected.)
+logging_steps: 10
+save_steps: 100
+eval_strategy: "steps"
+eval_steps: 100
+save_total_limit: 3
+warmup_steps: 5
+# (TRL 1.x SFTConfig rejects warmup_ratio — use warmup_steps instead.)
+weight_decay: 0.0
+max_grad_norm: 0.3
+gradient_checkpointing: true
+optim: "paged_adamw_8bit"
+packing: false
+seed: 42
+bf16: false
+fp16: true
+# fp16 autocast + GradScaler (T4 has no bf16 GEMM; bf16 grads also cannot be
+# unscaled by GradScaler). LoRA weights are cast to float32 before training
+# — see train.py (standard QLoRA setup: fp32 LoRA + fp16 base + fp16 autocast).
+report_to: "none"
+dataloader_num_workers: 2
+group_by_length: true
+
+# --- System prompt (baked into every training example) ----------------------
+system_prompt: "You are Bongo-AGI, a coding assistant by Shiboshree Roy. Answer coding questions directly with complete working code."

@@ -1,0 +1,50 @@
+# Bongo-AGI v1.0 — dependencies
+# ================================
+# Install:  pip install -r requirements.txt
+#
+# VERSIONS THAT WORK (verified on the first real Kaggle run, 2026-12-06):
+#   PyTorch 2.11.0+cu130, transformers 5.20.2, trl 1.19.0, on a Tesla T4 x2.
+#   The notebook's unpinned install pulled those lines; the floors below
+#   pin you to the same major lines (TRL 1.x / transformers 5.x) so the
+#   SFTConfig API in train.py (warmup_steps, max_length) and the fp16
+#   T4 setup actually work. TRL 0.x / transformers 4.x use a different
+#   SFT API and WILL fail (SFTConfig rejects warmup_ratio / max_seq_length).
+#
+# IMPORTANT — torch: install it separately FIRST, matching your hardware,
+# because the right wheel depends on CUDA/CPU. Examples:
+#   CPU only:   pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   CUDA 12.1:  pip install torch --index-url https://download.pytorch.org/whl/cu121
+#   CUDA 13.0:  pip install torch --index-url https://download.pytorch.org/whl/cu130
+# The torch line below is pinned but NOT commented out; if you run plain
+# `pip install -r requirements.txt` you get the default (CUDA) wheel.
+# On a CPU-only machine that wastes ~2 GB — use the CPU index URL above.
+torch==2.11.0
+
+# --- Training / fine-tuning (GPU strongly recommended) ---
+transformers>=5.0,<6        # live Kaggle run used 5.20.2 (TRL 1.x needs 5.x)
+trl>=1.0,<2                 # live Kaggle run used 1.19.0
+peft==0.14.0
+accelerate==1.2.1
+datasets==3.2.0
+# GPU-only: bitsandbytes is required for QLoRA (4-bit) training.
+# It does NOT work on Windows native Python (use WSL2) and is useless on CPU.
+# If you train on CPU / macOS, remove this line.
+bitsandbytes==0.45.0
+# torchao: PEFT's merge dispatcher needs torchao > 0.16.0. Older versions
+# (e.g. the 0.10.0 preinstalled on Kaggle) break merge_and_unload() — see
+# quantize.py check_torchao(). torchao is not needed for training or the
+# merge itself; `pip uninstall -y torchao` is also a valid fix.
+torchao>=0.16.0
+
+# --- Serving ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+# GGUF inference (llama.cpp). Optional: only needed if you serve a .gguf file.
+# Needs a C++ compiler at install time; on Windows use a prebuilt wheel:
+#   pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+llama-cpp-python==0.3.9
+
+# --- Shared ---
+pyyaml==6.0.2
+httpx==0.28.1          # used by the smoke tests / chat client

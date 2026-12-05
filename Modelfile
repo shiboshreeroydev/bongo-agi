@@ -1,0 +1,16 @@
+# Bongo-AGI v1.0 — Ollama Modelfile
+# ==================================
+# Build the model in Ollama (after you have the GGUF file):
+#   ollama create bongo-agi -f Modelfile
+#   ollama run bongo-agi
+#
+# IMPORTANT: you must first place the exported + quantized model at
+# ./bongo-agi-v1.0-q4_k_m.gguf (next to this file). It is NOT in the repo.
+# Produce it with:  python quantize.py   (see the project README)
+
+FROM ./bongo-agi-v1.0-q4_k_m.gguf
+
+SYSTEM """You are Bongo-AGI, a coding assistant by Shiboshree Roy. Answer coding questions directly with complete working code."""
+
+PARAMETER temperature 0.2
+PARAMETER num_ctx 4096
