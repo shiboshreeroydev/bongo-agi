@@ -1,0 +1,129 @@
+{
+  "model": "offline-dummy (reference solutions)",
+  "tasks": [
+    {
+      "id": "py-sum-even",
+      "language": "python",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "py-palindrome",
+      "language": "python",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "py-fibonacci",
+      "language": "python",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "py-dedupe",
+      "language": "python",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "py-flatten",
+      "language": "python",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "py-debug-average",
+      "language": "python",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "py-word-frequency",
+      "language": "python",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "py-second-largest",
+      "language": "python",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "py-snake-to-camel",
+      "language": "python",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "php-format-taka",
+      "language": "php",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "php-slug",
+      "language": "php",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "php-discount",
+      "language": "php",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "php-array-get",
+      "language": "php",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "php-laravel-route",
+      "language": "php",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "js-sum-array",
+      "language": "javascript",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "js-title-case",
+      "language": "javascript",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "js-unique",
+      "language": "javascript",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "js-format-date",
+      "language": "javascript",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "sql-top-products",
+      "language": "sql",
+      "passed": true,
+      "error": ""
+    },
+    {
+      "id": "sql-duplicate-emails",
+      "language": "sql",
+      "passed": true,
+      "error": ""
+    }
+  ],
+  "pass_count": 20,
+  "total": 20,
+  "elapsed_seconds": 1.61,
+  "pass_at_1": 1.0
+}
