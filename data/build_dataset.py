@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""Build the Bongo-AGI v1.0 SFT dataset.
+"""Build the Bongo-AGI v1.0 SFT dataset (expanded training set, 2026-12-06).
 
 Sources:
   1. Hand-written seed set: data/seed/seed.jsonl (original, CC0-style).
   2. Pairs mined (READ-ONLY) from the user's own Laravel projects:
      ~/workspace/railway-eticket, ~/workspace/ecommerce-app,
      ~/workspace/fleet-rental-erp-v2.
-  3. Optional public dataset: iamtarun/python_code_instructions_18k_alpaca
-     (Hugging Face `datasets` library; only with --include-public).
+  3. Public dataset: iamtarun/python_code_instructions_18k_alpaca
+     (Hugging Face `datasets` library; included by default with
+     --include-public). Public rows are deduplicated by instruction hash
+     before being combined with the seed + mined rows.
 
 Safety:
   * .env / .env.* files, storage/, vendor/, node_modules/ are never read.
   * Any mined pair whose code matches a secret pattern is dropped, and the
     builder asserts zero secret-pattern matches in the final output.
-  * Dedup is by sha256(instruction + "\\n" + output).
+  * Dedup is by sha256(instruction + "\\n" + output) globally, plus
+    sha256(normalized instruction) for the public rows.
 
 Usage:
     python3 build_dataset.py --seed-only
-    python3 build_dataset.py --output data/ --max-samples 2000 --include-public
+    python3 build_dataset.py --output data/ --max-samples 20000 --include-public
     python3 build_dataset.py --output data/ --include-public --seed-subset
 """
 from __future__ import annotations
@@ -65,7 +68,10 @@ SECRET_PATTERNS = [
 
 PLACEHOLDER_PATTERNS = [
     re.compile(p, re.IGNORECASE)
-    for p in (r"\bTODO\b", r"\bFIXME\b", r"lorem ipsum", r"\[insert", r"TODO:", r"xxx")
+    # NOTE: "xxx" is word-boundary only — a bare "xxx" is placeholder text,
+    # but "01XXXXXXXXX" in a Bangladeshi mobile-number example is real code
+    # (three railway-eticket validation methods hit the old broad pattern).
+    for p in (r"\bTODO\b", r"\bFIXME\b", r"lorem ipsum", r"\[insert", r"TODO:", r"\bxxx\b")
 ]
 
 REQUIRED_FIELDS = ("instruction", "input", "output", "category")
@@ -288,7 +294,10 @@ def load_public(max_samples: int) -> list[dict]:
         return []
     print("Loading iamtarun/python_code_instructions_18k_alpaca ...")
     ds = load_dataset("iamtarun/python_code_instructions_18k_alpaca", split="train")
+    print(f"public dataset rows available: {len(ds)}")
     rows: list[dict] = []
+    seen_instructions: set[str] = set()
+    n_dup_instruction = 0
     for item in ds:
         instruction = (item.get("instruction") or "").strip()
         inp = (item.get("input") or "").strip()
@@ -297,6 +306,12 @@ def load_public(max_samples: int) -> list[dict]:
             continue
         if contains_placeholder(output):
             continue
+        # Dedup public rows by instruction hash (normalized instruction).
+        key = hashlib.sha256(" ".join(instruction.lower().split()).encode("utf-8")).hexdigest()
+        if key in seen_instructions:
+            n_dup_instruction += 1
+            continue
+        seen_instructions.add(key)
         rows.append(
             {
                 "instruction": instruction,
@@ -308,6 +323,7 @@ def load_public(max_samples: int) -> list[dict]:
         )
         if len(rows) >= max_samples:
             break
+    print(f"public: removed {n_dup_instruction} duplicate instructions")
     return rows
 
 
@@ -333,8 +349,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Build the Bongo-AGI SFT dataset.")
     parser.add_argument("--output", default=str(DATA_DIR),
                         help="Directory to write train.jsonl / val.jsonl into (default: data/)")
-    parser.add_argument("--max-samples", type=int, default=2000,
-                        help="Max public-dataset samples (default 2000)")
+    parser.add_argument("--max-samples", type=int, default=20000,
+                        help="Max public-dataset samples (default 20000 = full set)")
     parser.add_argument("--include-public", action="store_true",
                         help="Also load the public HF dataset")
     parser.add_argument("--seed-only", action="store_true",
@@ -366,15 +382,19 @@ def main() -> int:
         print(f"public: {len(public_rows)} pairs loaded (cap {cap})")
         all_rows.extend(public_rows)
 
-    # Final secret assertion: zero secret-pattern matches in any output/input.
-    secret_hits = [
-        i for i, r in enumerate(all_rows)
-        if contains_secret(r["output"]) or contains_secret(r["input"])
+    # Secret filter: drop any row whose input/output matches a secret
+    # pattern (public instructional data sometimes contains example
+    # passwords/keys in code). Count what was dropped and keep going —
+    # aborting the whole build over a few bad public rows wastes the
+    # other ~18k. The final files are re-scanned after the build.
+    n_before = len(all_rows)
+    all_rows = [
+        r for r in all_rows
+        if not (contains_secret(r["output"]) or contains_secret(r["input"]))
     ]
-    if secret_hits:
-        print(f"ERROR: {len(secret_hits)} rows contain secret patterns; aborting.",
-              file=sys.stderr)
-        return 1
+    n_dropped_secret = n_before - len(all_rows)
+    if n_dropped_secret:
+        print(f"secret filter: dropped {n_dropped_secret} rows with secret patterns")
 
     deduped, n_dupes = dedupe(all_rows)
     print(f"dedup: removed {n_dupes} duplicates -> {len(deduped)} total pairs")
