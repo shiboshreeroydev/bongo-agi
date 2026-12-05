@@ -52,6 +52,14 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import feedback as _feedback
+
+# Self-learning loop (feedback.py): every chat exchange is logged here,
+# and user ratings / corrections are recorded here. Logging is best-effort
+# and never fails a request — see _log_exchange_best_effort().
+LOG_PATH = Path(__file__).resolve().parent / "data" / "logs" / "exchanges.jsonl"
+LEARNED_PATH = Path(__file__).resolve().parent / "data" / "learned" / "learned.jsonl"
+
 SYSTEM_PROMPT = (
     "You are Bongo-AGI, a coding assistant by Shiboshree Roy. "
     "Answer coding questions directly with complete working code."
@@ -105,6 +113,21 @@ class CompletionRequest(BaseModel):
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     max_tokens: int = Field(default=1024, ge=1, le=8192)
     stream: bool = False
+
+
+class FeedbackRequest(BaseModel):
+    exchange_id: str = Field(..., min_length=1)
+    rating: Optional[str] = None          # "up" | "down"
+    corrected_code: Optional[str] = None  # user-corrected code to learn from
+
+
+def _log_exchange_best_effort(prompt: str, response: str, model: str) -> str:
+    """Log one exchange for the learning loop. Never raises: a logging
+    failure must not fail the request that produced the exchange."""
+    try:
+        return _feedback.log_exchange(LOG_PATH, prompt, response, model=model)
+    except Exception:
+        return ""
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +372,15 @@ def chat_completions(req: ChatCompletionRequest, request: Request):
             status_code=503,
             content={"error": {"message": str(exc), "type": "model_unavailable", "code": "model_not_loaded"}},
         )
-    return _openai_response(req.model, content, "chat")
+    # Learning loop: log the exchange (best-effort) and hand the caller the
+    # exchange id so it can send feedback / corrections to /v1/feedback.
+    last_user = next((m["content"] for m in reversed(messages)
+                      if m["role"] == "user"), "")
+    exchange_id = _log_exchange_best_effort(last_user, content, req.model)
+    resp = _openai_response(req.model, content, "chat")
+    if exchange_id:
+        resp["bongo_exchange_id"] = exchange_id
+    return resp
 
 
 @app.post("/v1/completions")
@@ -368,7 +399,49 @@ def completions(req: CompletionRequest):
             status_code=503,
             content={"error": {"message": str(exc), "type": "model_unavailable", "code": "model_not_loaded"}},
         )
-    return _openai_response(req.model, content, "text")
+    exchange_id = _log_exchange_best_effort(req.prompt, content, req.model)
+    resp = _openai_response(req.model, content, "text")
+    if exchange_id:
+        resp["bongo_exchange_id"] = exchange_id
+    return resp
+
+
+@app.post("/v1/feedback")
+def submit_feedback(req: FeedbackRequest):
+    """Learning-loop feedback for one logged exchange.
+
+    Body: {"exchange_id": ..., "rating": "up"|"down"} and/or
+          {"exchange_id": ..., "corrected_code": "..."}.
+
+    A rating is recorded in the exchange log. A correction is saved as a
+    learned pair in data/learned/learned.jsonl (deduped, secret-blocked —
+    see feedback.py). learn.py later top-up trains on those pairs.
+    """
+    if req.rating is None and req.corrected_code is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Send at least one of rating (\"up\"/\"down\") or corrected_code.",
+        )
+    results: dict = {"exchange_id": req.exchange_id}
+    if req.rating is not None:
+        try:
+            results["rating"] = _feedback.record_feedback(
+                LOG_PATH, req.exchange_id, req.rating)
+        except Exception as exc:  # logging must not break the endpoint
+            results["rating"] = {"status": "error", "error": str(exc)}
+        if results["rating"].get("status") == "error":
+            raise HTTPException(status_code=400,
+                                detail=results["rating"]["error"])
+    if req.corrected_code is not None:
+        try:
+            results["correction"] = _feedback.record_correction(
+                LOG_PATH, LEARNED_PATH, req.exchange_id, req.corrected_code)
+        except Exception as exc:
+            results["correction"] = {"status": "error", "error": str(exc)}
+        if results["correction"].get("status") == "error":
+            raise HTTPException(status_code=400,
+                                detail=results["correction"]["error"])
+    return results
 
 
 # Serve the local web UI at / (web/index.html) if present.

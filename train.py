@@ -65,11 +65,27 @@ def load_config(path: str) -> dict:
     return cfg
 
 
+def resolve_base_model(cfg: dict) -> str | None:
+    """Resolve the base-model id for a config.
+
+    `base_model_id` is the single swappable setting and wins when present;
+    `base_model` is the legacy key and is used only as a fallback.
+    Returns None when neither key holds a string.
+    """
+    base = cfg.get("base_model_id")
+    if isinstance(base, str) and base:
+        return base
+    legacy = cfg.get("base_model")
+    if isinstance(legacy, str) and legacy:
+        return legacy
+    return None
+
+
 def validate_config(cfg: dict) -> list[str]:
     """Check the required keys/types. Returns a list of problems (empty = OK)."""
     problems: list[str] = []
     required = {
-        "base_model": str, "output_dir": str, "train_file": str,
+        "base_model_id": str, "output_dir": str, "train_file": str,
         "learning_rate": (int, float), "num_train_epochs": (int, float),
         "per_device_train_batch_size": int, "gradient_accumulation_steps": int,
         "max_length": int, "seed": int,
@@ -79,6 +95,10 @@ def validate_config(cfg: dict) -> list[str]:
             problems.append(f"missing required key: {key}")
         elif not isinstance(cfg[key], types):
             problems.append(f"key {key!r} must be {types}, got {type(cfg[key]).__name__}")
+    # `base_model` is the legacy key: optional, but must be a string if present.
+    if "base_model" in cfg and not isinstance(cfg["base_model"], str):
+        problems.append(
+            f"key 'base_model' must be str, got {type(cfg['base_model']).__name__}")
     lora = cfg.get("lora")
     if not isinstance(lora, dict):
         problems.append("missing or invalid 'lora' section")
@@ -207,7 +227,7 @@ def dry_run(cfg: dict, args: argparse.Namespace) -> int:
             print(f"  - {p}", file=sys.stderr)
         return 2
     print(f"Config OK: {args.config}")
-    print(f"  base_model : {cfg['base_model']}")
+    print(f"  base_model : {resolve_base_model(cfg)}")
     print(f"  output_dir : {args.output_dir or cfg['output_dir']}")
     print(f"  LoRA       : r={cfg['lora']['r']} alpha={cfg['lora']['alpha']} "
           f"dropout={cfg['lora']['dropout']}")
@@ -317,6 +337,7 @@ def train(cfg: dict, args: argparse.Namespace) -> int:
 
     output_dir = args.output_dir or cfg["output_dir"]
     system_prompt = cfg.get("system_prompt", SYSTEM_PROMPT)
+    base_model = resolve_base_model(cfg)
     train_path = args.dataset or cfg.get("train_file", "data/train.jsonl")
 
     try:
@@ -341,12 +362,12 @@ def train(cfg: dict, args: argparse.Namespace) -> int:
           f"(held out before training)")
 
     # --- Tokenizer ---------------------------------------------------------
-    print(f"Loading tokenizer: {cfg['base_model']} ...")
+    print(f"Loading tokenizer: {base_model} ...")
     try:
-        tokenizer = AutoTokenizer.from_pretrained(cfg["base_model"], trust_remote_code=True)
+        tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=True)
     except Exception as exc:
         print(f"ERROR: could not load the base model tokenizer "
-              f"({cfg['base_model']}). Check the model name and your network "
+              f"({base_model}). Check the model name and your network "
               f"access (Hugging Face). Details: {exc}", file=sys.stderr)
         return 2
     if tokenizer.pad_token is None:
@@ -376,15 +397,15 @@ def train(cfg: dict, args: argparse.Namespace) -> int:
         bnb_4bit_compute_dtype=compute_dtype,
         bnb_4bit_use_double_quant=cfg.get("bnb_4bit_use_double_quant", True),
     )
-    print(f"Loading base model in 4-bit NF4: {cfg['base_model']} ...")
+    print(f"Loading base model in 4-bit NF4: {base_model} ...")
     try:
         model = AutoModelForCausalLM.from_pretrained(
-            cfg["base_model"], quantization_config=bnb_config,
+            base_model, quantization_config=bnb_config,
             dtype=torch.float16,
             device_map="auto", trust_remote_code=True)
     except Exception as exc:
         print(f"ERROR: could not load the base model weights "
-              f"({cfg['base_model']}). Check the model name, your network "
+              f"({base_model}). Check the model name, your network "
               f"access, and that the GPU has enough memory. Details: {exc}",
               file=sys.stderr)
         return 2
@@ -478,14 +499,14 @@ def train(cfg: dict, args: argparse.Namespace) -> int:
     tokenizer.save_pretrained(output_dir)
 
     print("\n================ Bongo-AGI v1.0 training summary ================")
-    print(f"Base model   : {cfg['base_model']}")
+    print(f"Base model   : {base_model}")
     print(f"Output path  : {os.path.abspath(output_dir)}")
     print(f"Train steps  : {getattr(result, 'global_step', 'n/a')}")
     print(f"Train loss   : {train_loss if train_loss is not None else 'n/a'}")
     print(f"Val loss     : {final_loss if final_loss is not None else 'n/a'}")
     print(f"Eval metrics : {eval_metrics}")
     print("Next steps   : merge + quantize with")
-    print(f"  python quantize.py --base {cfg['base_model']} "
+    print(f"  python quantize.py --base {base_model} "
           f"--adapter {output_dir} --out output/bongo-agi-v1.0-Q4_K_M.gguf")
     print("================================================================")
     return 0

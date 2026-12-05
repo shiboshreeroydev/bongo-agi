@@ -2,11 +2,17 @@
 # Base: Qwen/Qwen2.5-Coder-1.5B-Instruct (Apache 2.0, ~1.5B params)
 # Method: QLoRA supervised fine-tuning (SFT)
 # Target hardware: one free Kaggle T4 GPU (~90 min seed run) or one local GPU
+# Stronger config (2026-12-06, after the first run): 3 epochs, LoRA r=32 /
+# alpha=64. The base model stays Qwen2.5-Coder-1.5B-Instruct — to try a
+# bigger base (e.g. a 3B model) later, change ONLY `base_model_id` below.
 # All hyperparameters live here; train.py reads this file.
 # Run:  python train.py --config train_config.yaml
 # Tiny test run: python train.py --config train_config.yaml --max-steps 5
 
 # --- Model -----------------------------------------------------------------
+# base_model_id is the single swappable base-model setting. `base_model`
+# is kept with the same value for backward compatibility.
+base_model_id: "Qwen/Qwen2.5-Coder-1.5B-Instruct"
 base_model: "Qwen/Qwen2.5-Coder-1.5B-Instruct"
 output_dir: "output/bongo-agi-v1.0"
 
@@ -23,8 +29,8 @@ val_split_ratio: 0.05
 
 # --- LoRA ------------------------------------------------------------------
 lora:
-  r: 16
-  alpha: 32
+  r: 32
+  alpha: 64
   dropout: 0.05
   # All attention + MLP projections of Qwen2.5-Coder
   target_modules:
@@ -50,7 +56,7 @@ bnb_4bit_use_double_quant: true
 # --- Training ---------------------------------------------------------------
 learning_rate: 0.0002              # 2e-4
 lr_scheduler_type: "cosine"
-num_train_epochs: 2
+num_train_epochs: 3
 per_device_train_batch_size: 1
 gradient_accumulation_steps: 8     # effective batch = 1 * 8 = 8
 max_length: 2048

@@ -5,12 +5,28 @@
 | **Model** | Bongo-AGI v1.0 |
 | **Author** | Shiboshree Roy |
 | **Base model** | Qwen/Qwen2.5-Coder-1.5B-Instruct (Apache 2.0) |
-| **Parameters** | ~1.5B (base) + LoRA r=16 adapter |
-| **Method** | QLoRA supervised fine-tuning (4-bit NF4, fp16 compute, 2 epochs, lr 2e-4 cosine) |
-| **Training run** | ✅ Completed 2026-12-06 on Kaggle GPU T4 x2 — 184/184 steps, 961 s, train loss 0.211111, val loss 0.223795, mean token accuracy 0.939864 |
+| **Parameters** | ~1.5B (base) + LoRA r=32 adapter (strengthened config; first run used r=16) |
+| **Method** | QLoRA supervised fine-tuning (4-bit NF4, fp16 compute, 3 epochs, lr 2e-4 cosine) |
+| **Training run** | ✅ Completed 2026-12-06 on Kaggle GPU T4 x2 — 184/184 steps, 961 s, train loss 0.211111, val loss 0.223795, mean token accuracy 0.939864 (first config: 2 epochs, r16, 731 train examples). The strengthened config (3 epochs, r32, 19,299 pairs) has **not been trained yet** — expected ~9–10 h on T4 x2. |
 | **Quantization** | GGUF Q4_K_M (~1 GB) for llama.cpp / Ollama; Q8_0 (~1.7 GB) optional |
 | **Languages** | Python, PHP/Laravel, JavaScript, SQL (code + English/Banglish explanations) |
 | **Licence** | Base model Apache 2.0. This fine-tune and its code are released by the author for real-world coding use. |
+
+## What this build adds — Claude-style workflow, not Claude-level capability
+
+There is **no public model called "Claude Fable-5"**, and Bongo-AGI is not
+Claude and does not equal Claude. A 1.5B model cannot match a frontier
+model's capability. What v1.0 adds is the workflow that makes an assistant
+feel powerful: an **agentic coding loop** (`agent.py`: plan → write → run
+sandboxed → fix → re-run, up to 5 iterations), **project-aware context**
+(`repo.py`: top project files ranked into the prompt, read-only),
+**automatic learning** (`feedback.py` + `learn.py`: user corrections become
+new training pairs; top-up training is **eval-gated** — the new adapter
+only replaces the old one if the 20-task eval score does not drop),
+**multi-file generation** (plan a file list first, then write each file),
+and a **Gradio demo** (`app.py`, HF / Ollama / GGUF backends, `--share`
+public link, feedback wired into the learning loop). See README.md for the
+full description and commands.
 
 ## Intended use — coding only
 
@@ -34,25 +50,33 @@ working code, and does not refuse benign coding help or lecture the user.
 
 ## Training data (summary)
 
-812 instruction pairs in `data/train.jsonl` (731) + `data/val.jsonl` (81),
-90/10 split, seed 42:
+19,299 instruction pairs in `data/train.jsonl` (17,369) + `data/val.jsonl`
+(1,930), 90/10 split, seed 42:
 
-- **84 hand-written seed pairs** (Python 20, PHP/Laravel 18, JavaScript 12,
-  SQL 10, debugging 10, refactoring 6, explaining 8). Every Python code
+- **184 hand-written seed pairs** (Python 45, PHP/Laravel 48, JavaScript 27,
+  SQL 25, debugging 18, refactoring 13, explaining 8). Every Python code
   sample was executed; PHP samples were lint-checked.
-- **736 pairs mined from the author's own real projects** (railway-eticket,
+- **728 pairs mined from the author's own real projects** (railway-eticket,
   ecommerce-app, fleet-rental-erp-v2 — read-only, no secrets, no `.env`):
   "write this function" and "explain this code" pairs from 312 methods and
   112 routes. The "explain" outputs are template-generated from signatures
   and referenced models — accurate on structure, generic in wording.
-- **0 public pairs in the shipped build.** `data/build_dataset.py` can
-  optionally load `iamtarun/python_code_instructions_18k_alpaca`
-  (`--include-public`, default cap 2000, `--seed-subset` caps at 200);
-  that loader needs `pip install datasets` and a re-run — it was not
-  executed in the build environment.
+- **18,387 public pairs** from `iamtarun/python_code_instructions_18k_alpaca`
+  (Apache-2.0): 18,612 available − 50 duplicate instructions − 105
+  secret-pattern rows dropped. Spot-check (random 50 Python examples):
+  45 compile clean, 32 executed clean of 34 runnable, 2 failures, 16
+  skipped (heavy deps / network / files / interactive / Python 2-era code).
+  The public set is noisy in places; only that 50-row sample was executed.
 
-Dedup by SHA-256 of instruction+output removed 8 duplicates. The builder
-asserts zero secret-pattern matches in the final dataset (verified: 0 hits).
+Dedup by SHA-256 of instruction+output removed 8 duplicates (plus 50
+duplicate public instructions removed by instruction hash). The builder
+drops secret-pattern rows instead of aborting; the final files contain
+0 secret-pattern hits (verified by an independent re-scan).
+
+**Learning data (separate, grows with use):** user corrections saved by
+`feedback.py` into `data/learned/learned.jsonl` (dedup + secret scan).
+`learn.py` top-up trains on those pairs only, gated by the 20-task eval.
+No learned pairs exist yet — the first top-up needs a few corrections.
 
 ## Training run — measured results (Kaggle, 2026-12-06)
 
@@ -93,8 +117,9 @@ README.md "What changed in v1.0 (Kaggle backport)".
 
 ## What has and has not been run
 
-- ✅ All Python files compile; unit tests pass (`python -m pytest tests/`).
-- ✅ `train.py --dry-run` passes on the real 731-example dataset (config,
+- ✅ All Python files compile; unit tests pass (`python -m pytest tests/` —
+  **157 passed**).
+- ✅ `train.py --dry-run` passes on the real 17,369-example dataset (config,
   dataset and prompts valid, no model loaded, nothing downloaded).
 - ✅ Eval harness self-test 20/20 (dummy) and 0/20 on deliberately wrong
   outputs (the harness catches bad code).
@@ -102,13 +127,20 @@ README.md "What changed in v1.0 (Kaggle backport)".
   200, empty messages 422, no-model chat 503).
 - ✅ **Full fine-tune HAS been run — on Kaggle, 2026-12-06** (see "Training
   run" above: 184/184 steps, ~16 min, train loss 0.211, val loss 0.224).
-  It has not been re-run from this backported code yet — the backport makes
-  the local code match what actually ran, and the next Kaggle run is the
-  proof.
+  That run used the first config (2 epochs, r16, 731 train examples).
+- ✅ Live test of that trained model on Kaggle (~04:57 +06): 3/3 prompts
+  answered with correct, complete working code in 14.2 s total.
+- ✅ GGUF export of that model: `bongo-agi-v1.0-q4_k_m.gguf`,
+  986,048,192 bytes (941 MB).
+- ❌ **The strengthened re-train has NOT run yet** — 3 epochs, r32/alpha64,
+  19,299 pairs, ~9–10 h on Kaggle T4 x2. Config and notebook are ready.
 - ❌ No real GGUF conversion and no real-model inference quality measured
-  yet — those happen after the adapter/merged model is downloaded from
-  Kaggle outputs, on the user's machine.
+  yet for the strengthened model — those happen after the re-train.
 - ❌ The 20-task eval harness has not been run on the fine-tuned model yet.
+- ❌ The learning loop has no real learned pairs yet; `learn.py`'s top-up
+  and eval gate are tested with mocks only.
+- ❌ The Gradio app has not been launched live here (no model weights in
+  this VM); backends and feedback wiring are tested with mocks.
 
 ## Hardware
 

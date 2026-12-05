@@ -25,6 +25,9 @@ transformers>=5.0,<6        # live Kaggle run used 5.20.2 (TRL 1.x needs 5.x)
 trl>=1.0,<2                 # live Kaggle run used 1.19.0
 peft==0.14.0
 accelerate==1.2.1
+# datasets is REQUIRED — public data is core to Bongo-AGI now, not optional.
+# The training dataset (data/train.jsonl, data/val.jsonl) is loaded through
+# it in train.py and in the Kaggle notebook.
 datasets==3.2.0
 # GPU-only: bitsandbytes is required for QLoRA (4-bit) training.
 # It does NOT work on Windows native Python (use WSL2) and is useless on CPU.
@@ -48,3 +51,9 @@ llama-cpp-python==0.3.9
 # --- Shared ---
 pyyaml==6.0.2
 httpx==0.28.1          # used by the smoke tests / chat client
+
+# --- Gradio demo (app.py) ---
+# Shareable chat UI with the feedback / self-learning loop wired in.
+# On Kaggle / the demo session: pip install -r requirements.txt, then
+# python app.py --share. (gradio 5.x; gradio 4.x also works.)
+gradio>=4,<6

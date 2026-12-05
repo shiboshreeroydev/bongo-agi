@@ -16,6 +16,29 @@ no refusing benign coding help, no lecturing. It is a **coding assistant
 only**: it was not trained on harmful or illicit data, and it must not be
 used for wrongdoing (see `MODEL_CARD.md`).
 
+## Honest note: "Claude-style", not Claude
+
+There is **no public model called "Claude Fable-5"**, and Bongo-AGI is not
+Claude and does not equal Claude. A 1.5B model cannot match a frontier
+model's capability — it will always be weaker on hard problems, long files,
+and rare frameworks. What this build adds is Claude-**style workflow**
+around the small model, which is what makes an assistant feel powerful in
+daily use:
+
+- **Agentic coding loop** (`agent.py`) — plan → write code → **run it** →
+  read the error → fix → re-run, up to 5 times, instead of one-shot answers.
+- **Project-aware context** (`repo.py`) — the model reads your project
+  files before answering, so it writes code that fits your codebase.
+- **Automatic learning** (`feedback.py` + `learn.py`) — when you correct
+  the model's code, that correction becomes new training data, and the
+  model is re-trained on it (only if the eval score does not drop).
+- **Multi-file generation** — plan a file list first, then write each file.
+- **Gradio demo** (`app.py`) — test the model in your browser, with
+  thumbs-up/down and corrections wired into the learning loop.
+
+The model is small; the workflow is what makes it useful. No benchmark
+score is claimed anywhere that was not actually measured.
+
 ## ✅ Training completed — real measured results (Kaggle, 2026-12-06)
 
 The first real training run **succeeded on Kaggle** (run 02:44–04:04 +06,
@@ -34,6 +57,7 @@ Version 1 "Bongo-AGI v1.0 trained"; dataset
 | Final val loss | **0.223795** (eval_loss 0.22379453480243683) |
 | Mean token accuracy | **0.939864** |
 | Artifacts (3.2 GiB in notebook outputs) | LoRA adapter + tokenizer in `output/bongo-agi-v1.0`; merged model in `/kaggle/working/bongo-agi-v1.0-merged` |
+| GGUF export | `bongo-agi-v1.0-q4_k_m.gguf`, **986,048,192 bytes (941 MB)**, via F16 + llama-quantize |
 
 The run only succeeded after **5 fixes in the live notebook** (TRL 1.x API,
 fp16 for the T4, fp32 LoRA cast, torchao removal for the merge) — all five
@@ -46,17 +70,39 @@ works first time. See "What changed in v1.0 (Kaggle backport)" below.
 > draft reload. The cell **source** is corrected and the run above
 > succeeded; no action needed.
 
+**Live test, same Kaggle session (~04:57 +06):** the merged model answered
+3/3 prompts with correct, complete working code — a Python prime-number
+function with correct test cases, a Laravel route + controller using
+`paginate(10)`, and a JavaScript 300 ms debounce function. Total generation
+time 14.2 s, no errors.
+
+## What's new in this build (same v1.0, made more powerful)
+
+| Feature | File | What it does |
+|---|---|---|
+| Agentic coding loop | `agent.py` | Plan → write → run sandboxed → fix → re-run (max 5 iterations). Tools: `write_file`, `read_file`, `run_command` (allow-list: python3, php, node, pytest, ls, cat — no `rm`, no sudo, no network). 30 s run timeout, working-dir jail. `python agent.py "write a prime checker" --dir ./work --run "python3 main.py"`; `--multi` for multi-file. |
+| Project-aware context | `repo.py` | Ranks your project files by keyword overlap with the task and loads the top 5 (8,000-char budget) into the prompt. Read-only; never reads `.env`, `storage/`, `vendor/`, `node_modules/`, `.git/`. |
+| Automatic learning | `feedback.py` + `learn.py` | Every exchange is logged; thumbs-up/down and — most importantly — your **corrections** are saved as new instruction pairs in `data/learned/learned.jsonl` (dedup + secret scan). `learn.py` top-up trains the existing adapter on learned pairs only (1 epoch, max 50 steps, lr 1e-4, same fp16/T4-safe settings) and **only promotes the new adapter if the 20-task eval score does not drop** — otherwise the old adapter stays and the new one is kept aside as `-rejected`. Weekly path: `learn-and-retrain.ipynb` (15 cells, Kaggle, attach the `bongo-agi-learned-data` dataset). |
+| Multi-file generation | `agent.py` (`parse_file_plan`) | The agent plans a file list first (a ````plan` block or JSON list), then writes each file in turn. |
+| Gradio demo | `app.py` | Browser chat UI with three backends (HF merged model, Ollama, GGUF), `--share` for a public link, feedback wired into the learning loop. See "Test it in your browser" below. |
+| Bigger training | `data/` + `train_config.yaml` | Dataset grew 812 → **19,299 pairs** (see Dataset). Config strengthened to **3 epochs, LoRA r=32/alpha=64** (was 2 epochs, r16/alpha32). Base model is now swappable via one setting, `base_model_id` (a 3B base can be tried later by changing only that value). **Not yet trained** — the next Kaggle run is ~9–10 h (see below). |
+
 ## What is in this zip
 
 ```
 bongo-agi/
-├── train.py / train_config.yaml     QLoRA SFT (r=16, NF4, fp16, 2 epochs, lr 2e-4)
+├── train.py / train_config.yaml     QLoRA SFT (r=32, NF4, fp16, 3 epochs, lr 2e-4)
 ├── bongo-agi-train.ipynb           Kaggle T4 notebook — run top to bottom
-├── data/                           812-pair dataset (731 train / 81 val) + builder
-│   ├── seed/seed.jsonl             84 hand-written, code-verified pairs
-│   ├── build_dataset.py            seed + project mining + optional public data
-│   └── train.jsonl / val.jsonl     built dataset (90/10 split, seed 42)
+├── data/                           19,299-pair dataset (17,369 train / 1,930 val) + builder
+│   ├── seed/seed.jsonl             184 hand-written, code-verified pairs
+│   ├── build_dataset.py            seed + project mining + full public data
+│   ├── train.jsonl / val.jsonl     built dataset (90/10 split, seed 42)
+│   └── learned/learned.jsonl       created automatically by the learning loop
 ├── eval/                           20-task harness, pass/fail by running code
+├── agent.py / repo.py              agentic loop + project-aware retriever
+├── feedback.py / learn.py          learning loop + eval-gated top-up training
+├── learn-and-retrain.ipynb         weekly re-train notebook (Kaggle)
+├── app.py                          Gradio demo (HF / Ollama / GGUF backends)
 ├── serve.py / chat.py / web/       FastAPI (OpenAI-compatible, :8002) + CLI + web chat
 ├── Modelfile                      Ollama (FROM the GGUF, system prompt baked in)
 ├── quantize.py / export_gguf.sh    merge adapter → GGUF Q4_K_M (Q8_0 option)
@@ -67,22 +113,29 @@ bongo-agi/
 
 **The zip does NOT contain model weights.** The base model (~3 GB FP16)
 and the fine-tuned GGUF (~1 GB Q4_K_M) are downloaded/built separately —
-see below. No `.env`, no API keys, no `__pycache__`, no datasets cache.
+see below. No `.env`, no API keys, no `__pycache__`, no datasets cache,
+no `data/logs/` (runtime logs only).
 
 ## Quick start — Kaggle T4 (recommended, free)
 
 1. Open [kaggle.com](https://www.kaggle.com/) (signed in as Shiboshree Roy),
    create a new Notebook, turn the accelerator on (**GPU T4 x2** — a single
    T4 was not offered on the first run).
-2. Upload `bongo-agi-train.ipynb` (or paste its cells) and attach the
-   dataset
+2. Create a new private Kaggle dataset from this repo's `data/train.jsonl`,
+   `data/val.jsonl`, `train.py` and `train_config.yaml`, and attach it to
+   the notebook — the notebook picks up any attached `train.jsonl` /
+   `val.jsonl` automatically. (The old dataset
    [bongo-agi-training-data](https://www.kaggle.com/datasets/shiboshreeroyrordev/bongo-agi-training-data)
-   (731 train / 81 val), **or** upload `train.py`, `train_config.yaml`
-   and `data/` to `/kaggle/working`.
-3. **Run All.** The notebook installs deps, checks the GPU, downloads the
-   base model, trains (**~16 min measured** on T4 x2), merges the adapter
-   and saves it to `/kaggle/working`.
-4. Download the adapter, then on your PC run the export:
+   holds the first run's 731/81 pairs; the new files are the 17,369/1,930
+   set — attach the new ones for the stronger run.)
+3. Upload `bongo-agi-train.ipynb` (or paste its cells) and **Run All**.
+4. **Time — read this first:** the full run is **~9–10 hours**
+   (17,369 train examples × 3 epochs / effective batch 8 = 6,514 steps at
+   the first run's measured 5.2 s/step). That is about a third of Kaggle's
+   free 30 h/week GPU quota. Run it as a committed **"Save & Run All"**
+   background run, not an interactive session you watch. For a quick trial
+   first: `train.py --max-steps 50` (or the notebook's dry-run path).
+5. Download the adapter, then on your PC run the export:
    `python quantize.py --base Qwen/Qwen2.5-Coder-1.5B-Instruct --adapter output/bongo-agi-v1.0 --out bongo-agi-v1.0-q4_k_m.gguf`
    (or `bash export_gguf.sh`).
 
@@ -90,7 +143,7 @@ see below. No `.env`, no API keys, no `__pycache__`, no datasets cache.
 
 ```bash
 pip install -r requirements.txt          # torch: install the CUDA build for your GPU first
-python data/build_dataset.py             # rebuilds data/train.jsonl + val.jsonl (812 pairs)
+python data/build_dataset.py --include-public   # rebuilds data/train.jsonl + val.jsonl (19,299 pairs)
 python train.py                          # QLoRA run, saves adapter to output/bongo-agi-v1.0
 python quantize.py --base Qwen/Qwen2.5-Coder-1.5B-Instruct \
     --adapter output/bongo-agi-v1.0 --out bongo-agi-v1.0-q4_k_m.gguf
@@ -121,8 +174,82 @@ python chat.py                           # CLI chat ( --mock for a no-weights te
 ```
 
 API is OpenAI-compatible: `GET /health`, `GET /v1/models`,
-`POST /v1/chat/completions`, `POST /v1/completions`. Without a model loaded
-the API returns **503** with a clear message — never a fake answer.
+`POST /v1/chat/completions`, `POST /v1/completions`, plus
+`POST /v1/feedback` (rating / correction for the learning loop). Without a
+model loaded the API returns **503** with a clear message — never a fake
+answer.
+
+## Test it in your browser — Gradio demo (`app.py`)
+
+```bash
+# On Kaggle, in the same session after training (public link you can open):
+python app.py --share
+#   -> prints a https://....gradio.live link; open it in your browser.
+
+# On your PC, with Ollama running the model:
+ollama create bongo-agi -f Modelfile
+python app.py --backend ollama            # http://127.0.0.1:7860
+
+# With the GGUF file directly:
+python app.py --backend gguf --model ./bongo-agi-v1.0-q4_k_m.gguf
+
+# With the merged HF model:
+python app.py --backend hf --model ./bongo-agi-v1.0-merged
+```
+
+The demo has thumbs-up / thumbs-down and a "correct this answer" box on
+every reply — corrections are saved through `feedback.py` into the learning
+loop (dedup + secret scan, same as everywhere else). If the model path or
+backend is missing, the app shows a clear error instead of a fake answer.
+
+## The agentic loop (`agent.py`)
+
+```bash
+# Single file, run it until it passes:
+python agent.py "write a Python function that checks if a number is prime, with tests" \
+    --dir ./work --entry main.py --run "python3 main.py"
+
+# Multi-file project:
+python agent.py "build a tiny Flask todo API with tests" --dir ./work --multi
+```
+
+How it works: the agent asks the model for a plan, writes the code, runs
+your `--run` command in a sandboxed subprocess (30 s timeout, working-dir
+jail, command allow-list), reads the error output, asks the model to fix
+it, and re-runs — up to 5 iterations. It stops early when the run exits 0.
+The model backend is the local API (`serve.py` on :8002 by default), so
+the loop works with any backend `serve.py` can load — or the Gradio app's
+backends. `repo.py` can be used alongside it to load the most relevant
+project files into the prompt first.
+
+## Automatic learning — how it works end-to-end
+
+```
+use  →  correct  →  learn  →  re-train  →  better
+```
+
+1. **Use** the model (API, CLI, Gradio, or the agent). Every exchange is
+   logged to `data/logs/exchanges.jsonl`.
+2. **Correct** it when it is wrong: thumbs-down, or paste your corrected
+   code (Gradio "correct this answer", `chat.py` `[c]orrect`, or
+   `POST /v1/feedback`). The correction is saved as a new instruction pair
+   (your prompt → your corrected code) in `data/learned/learned.jsonl` —
+   **only after dedup and a secret scan** (a correction containing a
+   password, API key or `APP_KEY` is blocked, never saved).
+3. **Learn**: `python learn.py --adapter output/bongo-agi-v1.0` top-up
+   trains the existing adapter on the learned pairs only (1 epoch, max 50
+   steps, lr 1e-4, same fp16/T4-safe settings as the main run).
+4. **Eval-gated promotion**: `learn.py` runs the 20-task eval on the old
+   adapter and on the new one. **The new adapter only replaces the old one
+   if its score does not drop.** If it drops, the old adapter stays and the
+   new one is kept aside as `output/bongo-agi-v1.0-learned-rejected`. No
+   silent regressions. (`--dry-run` prints the plan without training;
+   `--no-eval` never auto-promotes unless you also pass `--force-promote`.)
+5. **Weekly**: `learn-and-retrain.ipynb` does the same on Kaggle — attach
+   a `bongo-agi-learned-data` dataset holding `data/learned/learned.jsonl`,
+   run `learn.py`, let the eval gate decide. Run it once a week once you
+   have a handful of learned pairs (fewer than 3 pairs → it tells you so
+   and stops).
 
 ## Evaluate it (after training)
 
@@ -139,13 +266,27 @@ it only proves the harness works. No HumanEval score is claimed anywhere.
 
 | Source | Pairs |
 |---|---|
-| Hand-written seed (`data/seed/seed.jsonl`) | 84 |
-| Mined from author's own Laravel projects (read-only, secrets excluded) | 736 |
-| Public `iamtarun/python_code_instructions_18k_alpaca` (optional, not fetched here) | 0 in this build |
-| **Total after dedup (8 removed)** | **812 → train 731 / val 81** |
+| Hand-written seed (`data/seed/seed.jsonl`) | **184** (84 original + 100 new, all code-verified) |
+| Mined from author's own Laravel projects (read-only, secrets excluded) | **728** (736 mined − 8 duplicates) |
+| Public `iamtarun/python_code_instructions_18k_alpaca` (Apache-2.0) | **18,387** (18,612 available − 50 duplicate instructions − 105 secret-pattern rows dropped) |
+| **Total after dedup** | **19,299 → train 17,369 / val 1,930** (90/10, seed 42) |
 
-Rebuild: `python data/build_dataset.py` (add `--seed-only` for just the
-seed set, `--include-public` for the public data — needs `pip install datasets`).
+Seed categories now: Python 45, PHP/Laravel 48, JavaScript 27, SQL 25,
+debugging 18, refactoring 13, explaining 8. All 31 new Python blocks ran
+clean; all 39 new PHP blocks pass `php -l` (3 are class-method excerpts,
+same convention as v1.0).
+
+**Spot-check of the public data (honest):** a random sample of 50 public
+Python examples: **45 compile clean, 32 executed clean** out of 34 that
+could be run, 2 execution failures, 16 skipped (heavy deps like
+tensorflow, network, files, interactive input, or Python 2-era `print`
+statements). The public set is noisy in places — a few snippets are
+incomplete or Python 2 code. Only this 50-row sample was executed; the
+other ~18k rows were schema-checked and secret-scanned, not run.
+
+Rebuild: `python data/build_dataset.py --include-public`
+(add `--seed-only` for just the seed set; the builder drops secret-pattern
+rows instead of aborting, and dedups public rows by instruction hash).
 
 ## What changed in v1.0 (Kaggle backport, 2026-12-06)
 
@@ -174,18 +315,17 @@ repo, so a re-run works first time:
 ## Tests
 
 ```bash
-pip install fastapi httpx pyyaml pytest nbformat   # test-only deps
+pip install -r requirements.txt
 python -m pytest tests/ -q
 ```
 
-**44 tests pass** (dataset schema/dedup/secrets, config validation, prompt template, eval scoring, serve API mock + no-model 503,
-notebook structure, quantize torchao guard). The config/notebook tests lock
-in the TRL 1.x + fp16 setup above, so the old broken API cannot come back
-silently. Two integration bugs were found and fixed during the build:
-`serve.py` only configured its backend inside `main()`, so `import serve`
-left the API unconfigured (now configured from env on import); `train.py`'s
-config validator accepted nonsense values like a negative learning rate
-(range checks added).
+**157 tests pass** (dataset schema/dedup/secrets + built-dataset counts,
+config validation incl. `base_model_id` resolution, prompt template, eval
+scoring, serve API mock + no-model 503, notebook structure, quantize
+torchao guard, agent loop + repo retriever with mock backends,
+feedback/learn incl. the eval-gate promotion rule, Gradio app backends +
+feedback wiring). The config/notebook tests lock in the TRL 1.x + fp16
+setup above, so the old broken API cannot come back silently.
 
 ## Hardware
 
@@ -197,22 +337,24 @@ config validator accepted nonsense values like a negative learning rate
 
 ## What remains untested
 
-- **Full fine-tune: DONE on Kaggle** (see the measured results above —
-  184/184 steps, ~16 min, train loss 0.211, val loss 0.224). It has **not**
-  been re-run from this backported code — the backport makes the local code
-  match what actually ran, and the next Kaggle run is the proof.
-- **Real GGUF conversion and real-model inference quality** — untested
-  until the adapter/merged model is downloaded from Kaggle outputs and
-  exported (`quantize.py` / `export_gguf.sh`).
+- **The strengthened re-train has NOT run yet** — 3 epochs, r32/alpha64,
+  19,299 pairs, ~9–10 h on Kaggle T4 x2. The config and notebook are ready;
+  the run itself is the next step.
 - **Eval on the fine-tuned model** — the 20-task harness has not been run
   against the trained adapter yet; run `eval/run_eval.py --model
   output/bongo-agi-v1.0` and `eval/compare.py` and report the real
   base-vs-fine-tuned numbers. No HumanEval or other benchmark score is
   claimed.
+- **The learning loop has no real learned pairs yet** — `learn.py`'s
+  top-up and eval gate are tested with mocks; the first real top-up needs
+  a few user corrections saved in `data/learned/learned.jsonl`.
+- **Gradio app not launched live here** (no model weights in this VM) —
+  backends and feedback wiring are tested with mocks; the first live launch
+  is on Kaggle (`--share`) or the PC (Ollama backend).
 - `run-bongo.bat` was reviewed, not executed (no Windows shell here);
   `run-bongo.sh` was syntax-checked only.
-- The notebook was validated (JSON + nbformat), not re-executed on Kaggle
-  after the backport.
+- The agent loop was tested with a mock model backend; its first run
+  against the real model is still to be done.
 
 ## Responsible use
 
