@@ -3,13 +3,7 @@
 A brand-new, lightweight, real-world **coding model by Shiboshree Roy** —
 built to run on a single GPU (or even CPU), not a data-centre.
 
-> "Like DeepSeek, but light enough to actually run." — the design trade-off,
-> stated plainly: DeepSeek-Coder-V2 Lite is a 16B MoE and DeepSeek-V3 is a
-> 671B model — neither is a lightweight local model. Bongo-AGI starts from
-> **Qwen2.5-Coder-1.5B-Instruct** (Apache 2.0, ~1.5B params, pretrained on
-> 5.5T tokens) and fine-tunes it with QLoRA for coding, so the finished
-> model is ~1 GB as GGUF Q4_K_M and runs on one free Kaggle T4, one local
-> GPU, or CPU via llama.cpp / Ollama.
+Bongo-AGI starts from **Qwen2.5-Coder-1.5B-Instruct** (Apache 2.0, ~1.5B params, pretrained on 5.5T tokens) and fine-tunes it with QLoRA for coding, so the finished model is ~1 GB as GGUF Q4_K_M and runs on one free Kaggle T4, one local GPU, or CPU via llama.cpp / Ollama.
 
 It answers legitimate coding questions directly, with complete working code —
 no refusing benign coding help, no lecturing. It is a **coding assistant
@@ -40,6 +34,27 @@ The model is small; the workflow is what makes it useful. No benchmark
 score is claimed anywhere that was not actually measured.
 
 ## ✅ Training completed — real measured results (Kaggle, 2026-12-06)
+
+## Real-world fix v2 — 2026-12-07 (why the powered-up run kept dying)
+
+The first v1.0 run worked. The powered-up run (19,299 pairs, 3 epochs, 6,514 steps) died twice — step 251, then step 645 — and **both times everything was lost, with no resume possible**. The root causes were not the model, they were the run setup:
+
+1. **Interactive session, not a committed run.** Everything lived only in `/kaggle/working`. When an interactive session is cancelled, that folder is wiped. No code can save it afterwards.
+2. **No resume.** The notebook called plain `trainer.train()` — a restart began at step 0 every time. `train.py --resume` existed but the notebook never used it.
+3. **Eval/save every 100 steps.** On a 6,514-step run that is 65 evals of 1,930 val examples + 65 checkpoint writes — hours of extra work and a real timeout risk.
+4. **GGUF was a separate manual step.** The 941 MB GGUF only ever existed in the dead live session, so it vanished with it. Same for the merged model.
+5. **No dataset guard.** The notebook silently fell back to a 5-example seed set if no dataset was attached, and silently accepted the old 731-row dataset.
+
+What v2 changes (`bongo-agi-train.ipynb` now 21 cells, `train.py`, `train_config.yaml`):
+- **Run as "Save & Run All" (committed run)** — stated in the notebook header. A committed run saves `/kaggle/working` as a Version, so outputs survive.
+- **Resume from the latest `checkpoint-*`** — in the notebook and in `train.py` (`find_latest_checkpoint()`, `--resume` now finds it explicitly and prints it).
+- **Eval/save every 500 steps** (13 evals, not 65), `save_total_limit` 2.
+- **Dataset guard** — refuses to run if the attached set has < 5,000 train rows (old set = 731, full set = 17,369).
+- **GGUF export inside the notebook** (clone llama.cpp, convert F16, quantize Q4_K_M) writing to `/kaggle/working/output/`, with size + SHA-256 check.
+- **Smoke test after merge** (the same 3 prompts as the first live test) and a final `results_summary.json` manifest listing every artifact with size + SHA-256.
+- **Gradio demo + Hugging Face upload** are in the notebook as guarded optional steps (only run if you set them), so they can never fail a training run.
+
+Verified locally 2026-12-07: 33 tests pass (`test_notebook`, `test_config_prompt`, `test_dataset`, `test_quantize`), `train.py --dry-run` passes, notebook JSON validates, resume helper returns the highest checkpoint. The full 9–10 h training run itself has **not** been started yet — it needs a free GPU (the Army prototype was holding Kaggle's only GPU) and the new 19,299-pair dataset attached on Kaggle.
 
 The first real training run **succeeded on Kaggle** (run 02:44–04:04 +06,
 notebook [bongo-agi-train](https://www.kaggle.com/code/shiboshreeroyrordev/bongo-agi-train),
