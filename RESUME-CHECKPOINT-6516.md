@@ -15,7 +15,7 @@ Chosen by the user on 2026-12-09 16:13 +06: **resume, merge + GGUF only, no retr
 
 ## The fix (done 2026-12-09)
 
-1. **New resume notebook** `bongo-agi-resume-merge-gguf.ipynb` (16 cells, nbformat-valid,
+1. **New resume notebook** `bongo-agi-resume-merge-gguf.ipynb` (17 cells, nbformat-valid,
    all code cells compile): no training cell at all. It locates checkpoint-6516 under
    `/kaggle/input/`, merges it into Qwen/Qwen2.5-Coder-1.5B-Instruct, smoke-tests 3 prompts,
    exports GGUF Q4_K_M to `/kaggle/working/output/`, and writes `results_summary.json`.
