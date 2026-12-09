@@ -3,7 +3,7 @@
 A brand-new, lightweight, real-world **coding model by Shiboshree Roy** —
 built to run on a single GPU (or even CPU), not a data-centre.
 
-Bongo-AGI starts from **Qwen2.5-Coder-1.5B-Instruct** (Apache 2.0, ~1.5B params, pretrained on 5.5T tokens) and fine-tunes it with QLoRA for coding, so the finished model is ~1 GB as GGUF Q4_K_M and runs on one free Kaggle T4, one local GPU, or CPU via llama.cpp / Ollama.
+Bongo-AGI is a lightweight coding model, fine-tuned with QLoRA for coding, so the finished model is ~1 GB as GGUF Q4_K_M and runs on one free Kaggle T4, one local GPU, or CPU via llama.cpp / Ollama.
 
 It answers legitimate coding questions directly, with complete working code —
 no refusing benign coding help, no lecturing. It is a **coding assistant
